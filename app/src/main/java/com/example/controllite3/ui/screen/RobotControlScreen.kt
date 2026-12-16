@@ -20,7 +20,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -41,10 +40,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.controllite3.domain.ConnectionState
-import com.example.controllite3.domain.DriveMode
 import com.example.controllite3.domain.GaitMode
 import com.example.controllite3.domain.RobotUiState
-import com.example.controllite3.protocol.Lite3Protocol
 import com.example.controllite3.ui.components.GeniaLogo
 import com.example.controllite3.ui.theme.HudAccent
 import com.example.controllite3.ui.theme.HudBackground
@@ -65,19 +62,18 @@ import java.util.Locale
  *
  * Layout for the 1334x750 landscape panel:
  * ```
- * ┌───────────────────────────────────────────────────────────────────────┐
- * │ [GenIA]  ● CONNECTED 192.168.1.120  GAIT  STATE  BATTERY  NETWORK E-STOP │
- * ├───────────────────────────────────────────────────────────────────────┤
- * │ Forward Velocity   [-] [+1.00] [+]  Set     range / unit notes        │
- * │ Lateral Velocity   [-] [+0.00] [+]  Set                              │
- * │ Angular Velocity   [-] [+0.00] [+]  Set                              │
- * │ Pan Angle          [-] [+0.00] [+]  Set                              │
- * │ Tilt Angle         [-] [+0.00] [+]  Set                              │
- * ├───────────────────────────────────────────────────────────────────────┤
- * │ [STAND] [SIT] [SAVE / STOP]      ◀ L1  GAIT MODE  R1 ▶                 │
- * │ GAIT chips (scrollable)                                               │
- * │ MODE [Move Mode] [Complex]                        rpy telemetry        │
- * └───────────────────────────────────────────────────────────────────────┘
+ * ┌──────────────────────────────────────────────────────────────────────┐
+ * │ [GenIA]   ● CONNECTED    GAIT   STATE   BATTERY   NETWORK   [E-STOP] │
+ * ├──────────────────────────────────────────────────────────────────────┤
+ * │ Forward Velocity    [-]  [+1.00]  [+]  [SET]                         │
+ * │ Lateral Velocity    [-]  [+0.00]  [+]  [SET]                         │
+ * │ Angular Velocity    [-]  [+0.00]  [+]  [SET]                         │
+ * │ Pan Angle           [-]  [+0.00]  [+]  [SET]                         │
+ * │ Tilt Angle          [-]  [+0.00]  [+]  [SET]                         │
+ * ├──────────────────────────────────────────────────────────────────────┤
+ * │ [STAND]  [SIT]                                        GAIT MODE      │
+ * │ GAIT chips (scrollable)                                              │
+ * └──────────────────────────────────────────────────────────────────────┘
  * ```
  */
 @Composable
@@ -90,12 +86,8 @@ fun RobotControlScreen(
     onStandUp: () -> Unit,
     onSitDown: () -> Unit,
     onGaitSelected: (Int) -> Unit,
-    onGaitNext: () -> Unit,
-    onGaitPrevious: () -> Unit,
-    onDriveMode: (DriveMode) -> Unit,
     onEmergencyStop: () -> Unit,
     onClearEmergency: () -> Unit,
-    onStopAndSave: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -114,7 +106,7 @@ fun RobotControlScreen(
 
         Spacer(Modifier.height(8.dp))
 
-        // Control panel: the five numeric parameters, +/- and direct entry.
+        // The five numeric parameters: - / numeric input / + / SET.
         ControlPanel(
             state = state,
             onVelocity = onVelocity,
@@ -129,10 +121,6 @@ fun RobotControlScreen(
             onStandUp = onStandUp,
             onSitDown = onSitDown,
             onGaitSelected = onGaitSelected,
-            onGaitNext = onGaitNext,
-            onGaitPrevious = onGaitPrevious,
-            onDriveMode = onDriveMode,
-            onStopAndSave = onStopAndSave,
         )
     }
 }
@@ -166,52 +154,45 @@ private fun TopBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // GenIA logo, integrated on the dark HUD (no white plate).
-            GeniaLogo(height = 34.dp)
+            GeniaLogo(height = 44.dp)
 
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(16.dp))
 
             val connected = state.connection.connected
             StatusDot(color = if (connected) HudSuccess else HudDanger)
-            Spacer(Modifier.width(6.dp))
-            Column {
-                Text(
-                    text = if (connected) "CONNECTED" else "DISCONNECTED",
-                    style = HudLabelStyle,
-                    color = if (connected) HudSuccess else HudDanger,
-                )
-                Text(
-                    text = "${state.connection.robotIp}:${state.connection.commandPort}",
-                    style = MonoValueStyle.copy(fontSize = 12.sp),
-                    color = HudTextSecondary,
-                )
-            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = if (connected) "CONNECTED" else "DISCONNECTED",
+                style = HudLabelStyle.copy(fontSize = 12.sp),
+                color = if (connected) HudSuccess else HudDanger,
+            )
 
-            Spacer(Modifier.width(18.dp))
+            Spacer(Modifier.width(22.dp))
             Column {
-                Text("GAIT", style = HudLabelStyle, color = HudTextSecondary)
+                Text("GAIT", style = HudLabelStyle.copy(fontSize = 11.sp), color = HudTextSecondary)
                 Text(
                     text = state.gaitMode.label,
-                    style = MonoValueStyle.copy(fontSize = 13.sp),
+                    style = MonoValueStyle.copy(fontSize = 16.sp),
                     color = HudAccent,
                 )
             }
 
-            Spacer(Modifier.width(18.dp))
+            Spacer(Modifier.width(22.dp))
             Column {
-                Text("STATE", style = HudLabelStyle, color = HudTextSecondary)
+                Text("STATE", style = HudLabelStyle.copy(fontSize = 11.sp), color = HudTextSecondary)
                 Text(
                     text = state.status.label.uppercase(Locale.US),
-                    style = MonoValueStyle.copy(fontSize = 13.sp),
+                    style = MonoValueStyle.copy(fontSize = 16.sp),
                     color = HudTextPrimary,
                 )
             }
 
-            Spacer(Modifier.width(18.dp))
+            Spacer(Modifier.width(22.dp))
             Column {
-                Text("BATTERY", style = HudLabelStyle, color = HudTextSecondary)
+                Text("BATTERY", style = HudLabelStyle.copy(fontSize = 11.sp), color = HudTextSecondary)
                 Text(
                     text = "${state.telemetry.batteryLevel.toInt()} %",
-                    style = MonoValueStyle.copy(fontSize = 13.sp),
+                    style = MonoValueStyle.copy(fontSize = 16.sp),
                     color = when {
                         state.telemetry.batteryLevel < 15f -> HudDanger
                         state.telemetry.batteryLevel < 30f -> HudWarning
@@ -225,8 +206,9 @@ private fun TopBar(
             OutlinedButton(
                 onClick = { showConfig = !showConfig },
                 shape = RoundedCornerShape(6.dp),
+                modifier = Modifier.height(48.dp),
             ) {
-                Text("NETWORK", style = HudLabelStyle, color = HudAccent)
+                Text("NETWORK", style = HudLabelStyle.copy(fontSize = 12.sp), color = HudAccent)
             }
 
             Spacer(Modifier.width(8.dp))
@@ -239,12 +221,12 @@ private fun TopBar(
                     containerColor = HudDanger,
                     contentColor = Color.White,
                 ),
-                modifier = Modifier.height(44.dp),
+                modifier = Modifier.height(52.dp),
             ) {
                 Text(
                     text = "E-STOP",
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 14.sp,
+                    fontSize = 18.sp,
                     letterSpacing = 1.sp,
                 )
             }
@@ -254,8 +236,13 @@ private fun TopBar(
                 OutlinedButton(
                     onClick = onClearEmergency,
                     shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.height(48.dp),
                 ) {
-                    Text("RE-ARM", style = HudLabelStyle, color = HudWarning)
+                    Text(
+                        "RE-ARM",
+                        style = HudLabelStyle.copy(fontSize = 12.sp),
+                        color = HudWarning,
+                    )
                 }
             }
         }
@@ -287,12 +274,28 @@ private fun TopBar(
                         )
                     },
                     shape = RoundedCornerShape(6.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = HudAccent, contentColor = HudBackground),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = HudAccent,
+                        contentColor = HudBackground,
+                    ),
+                    modifier = Modifier.height(52.dp),
                 ) {
-                    Text("CONNECT", style = HudLabelStyle, color = HudBackground)
+                    Text(
+                        "CONNECT",
+                        style = HudLabelStyle.copy(fontSize = 12.sp),
+                        color = HudBackground,
+                    )
                 }
-                OutlinedButton(onClick = onDisconnect, shape = RoundedCornerShape(6.dp)) {
-                    Text("DISCONNECT", style = HudLabelStyle, color = HudTextSecondary)
+                OutlinedButton(
+                    onClick = onDisconnect,
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier.height(52.dp),
+                ) {
+                    Text(
+                        "DISCONNECT",
+                        style = HudLabelStyle.copy(fontSize = 12.sp),
+                        color = HudTextSecondary,
+                    )
                 }
             }
         }
@@ -311,13 +314,13 @@ private fun NetworkField(
         onValueChange = onChange,
         label = { Text(label, style = HudLabelStyle) },
         singleLine = true,
-        textStyle = MonoValueStyle.copy(fontSize = 13.sp),
+        textStyle = MonoValueStyle.copy(fontSize = 15.sp),
         modifier = modifier,
     )
 }
 
 // -------------------------------------------------------------------------
-// Control panel: 5 parameters with - / + / numeric input / confirm
+// Control panel: 5 parameters with - / + / numeric input / SET
 // -------------------------------------------------------------------------
 
 @Composable
@@ -337,57 +340,44 @@ private fun ControlPanel(
     ) {
         ParameterRow(
             label = "Forward Velocity",
-            unit = unitLabel(state.driveMode, isAngle = false),
+            unit = "m/s",
             value = state.velocity.forward,
-            range = velocityRange(state.driveMode, isAngle = false),
-            step = velocityStep(state.driveMode, isAngle = false),
+            modifier = Modifier.weight(1f),
             onValue = { onVelocity(it, state.velocity.lateral, state.velocity.angular) },
         )
         ParameterRow(
             label = "Lateral Velocity",
-            unit = unitLabel(state.driveMode, isAngle = false),
+            unit = "m/s",
             value = state.velocity.lateral,
-            range = velocityRange(state.driveMode, isAngle = false),
-            step = velocityStep(state.driveMode, isAngle = false),
+            modifier = Modifier.weight(1f),
             onValue = { onVelocity(state.velocity.forward, it, state.velocity.angular) },
         )
         ParameterRow(
             label = "Angular Velocity",
-            unit = unitLabel(state.driveMode, isAngle = true),
+            unit = "rad/s",
             value = state.velocity.angular,
-            range = velocityRange(state.driveMode, isAngle = true),
-            step = velocityStep(state.driveMode, isAngle = true),
+            modifier = Modifier.weight(1f),
             onValue = { onVelocity(state.velocity.forward, state.velocity.lateral, it) },
         )
         ParameterRow(
             label = "Pan Angle",
             unit = "°",
             value = state.orientation.pan,
-            range = POSE_RANGE,
-            step = POSE_STEP,
+            modifier = Modifier.weight(1f),
             onValue = { onOrientation(it, state.orientation.tilt) },
         )
         ParameterRow(
             label = "Tilt Angle",
             unit = "°",
             value = state.orientation.tilt,
-            range = POSE_RANGE,
-            step = POSE_STEP,
+            modifier = Modifier.weight(1f),
             onValue = { onOrientation(state.orientation.pan, it) },
         )
-
-        if (!state.lastEvent.isNullOrBlank()) {
-            Text(
-                text = "› ${state.lastEvent}",
-                style = MonoValueStyle.copy(fontSize = 11.sp),
-                color = HudAccent,
-            )
-        }
     }
 }
 
 /**
- * Single parameter adjuster: `-` button, numeric input, `+` button and a `Set`
+ * Single parameter adjuster: `-` button, numeric input, `+` button and a `SET`
  * confirmation that validates the range before applying the value.
  */
 @Composable
@@ -395,42 +385,61 @@ private fun ParameterRow(
     label: String,
     unit: String,
     value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    step: Float,
+    modifier: Modifier = Modifier,
     onValue: (Float) -> Unit,
 ) {
     var text by remember { mutableStateOf(formatValue(value)) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    // Keep the text box in sync while the value changes from buttons or gamepad.
+    // Keep the text box in sync while the value changes from the gamepad.
     val formatted = formatValue(value)
-    if (error == null && text.toFloatOrNull() != value) {
+    if (error == null && (text.toFloatOrNull() != value)) {
         text = formatted
     }
 
+    fun applyText() {
+        val parsed = text.replace(',', '.').trim().toFloatOrNull()
+        when {
+            parsed == null -> error = "Invalid number"
+            parsed < VALUE_RANGE.start || parsed > VALUE_RANGE.endInclusive ->
+                error = "Range ${formatValue(VALUE_RANGE.start)} … ${formatValue(VALUE_RANGE.endInclusive)}"
+
+            else -> {
+                error = null
+                onValue(parsed)
+                text = formatValue(parsed)
+            }
+        }
+    }
+
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(6.dp))
             .background(HudSurfaceVariant)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1.3f)) {
-            Text(label, style = HudLabelStyle, color = HudTextSecondary)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = HudLabelStyle.copy(fontSize = 15.sp, letterSpacing = 0.6.sp),
+                color = HudTextPrimary,
+                maxLines = 1,
+            )
             Text(
                 text = unit,
-                style = HudLabelStyle.copy(fontSize = 8.sp),
+                style = HudLabelStyle.copy(fontSize = 11.sp),
                 color = HudTextSecondary,
             )
         }
 
-        StepButton("-", onClick = {
+        StepButton("-") {
             error = null
-            onValue((value - step).coerceIn(range.start, range.endInclusive))
-        })
+            onValue((value - VALUE_STEP).coerceIn(VALUE_RANGE.start, VALUE_RANGE.endInclusive))
+        }
 
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(8.dp))
 
         OutlinedTextField(
             value = text,
@@ -440,60 +449,41 @@ private fun ParameterRow(
             },
             singleLine = true,
             isError = error != null,
-            textStyle = MonoValueStyle.copy(fontSize = 13.sp),
+            textStyle = MonoValueStyle.copy(fontSize = 18.sp),
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Decimal,
                 imeAction = ImeAction.Done,
             ),
-            keyboardActions = KeyboardActions(onDone = {
-                val parsed = text.replace(',', '.').trim().toFloatOrNull()
-                when {
-                    parsed == null -> error = "Invalid number"
-                    parsed < range.start || parsed > range.endInclusive ->
-                        error = "Range ${formatValue(range.start)}…${formatValue(range.endInclusive)}"
-                    else -> {
-                        error = null
-                        onValue(parsed)
-                        text = formatValue(parsed)
-                    }
-                }
-            }),
-            modifier = Modifier.width(104.dp),
+            keyboardActions = KeyboardActions(onDone = { applyText() }),
+            modifier = Modifier.width(130.dp),
         )
 
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(8.dp))
 
-        StepButton("+", onClick = {
+        StepButton("+") {
             error = null
-            onValue((value + step).coerceIn(range.start, range.endInclusive))
-        })
+            onValue((value + VALUE_STEP).coerceIn(VALUE_RANGE.start, VALUE_RANGE.endInclusive))
+        }
 
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(8.dp))
 
         OutlinedButton(
-            onClick = {
-                val parsed = text.replace(',', '.').trim().toFloatOrNull()
-                when {
-                    parsed == null -> error = "Invalid number"
-                    parsed < range.start || parsed > range.endInclusive ->
-                        error = "Range ${formatValue(range.start)}…${formatValue(range.endInclusive)}"
-                    else -> {
-                        error = null
-                        onValue(parsed)
-                        text = formatValue(parsed)
-                    }
-                }
-            },
+            onClick = { applyText() },
             shape = RoundedCornerShape(6.dp),
+            modifier = Modifier.height(56.dp),
         ) {
-            Text("SET", style = HudLabelStyle, color = HudAccent)
+            Text(
+                "SET",
+                style = HudLabelStyle.copy(fontSize = 14.sp, letterSpacing = 1.sp),
+                color = HudAccent,
+            )
         }
 
         if (error != null) {
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(10.dp))
             Text(
                 text = error.orEmpty(),
-                style = HudLabelStyle,
+                style = HudLabelStyle.copy(fontSize = 12.sp),
                 color = HudDanger,
                 maxLines = 1,
             )
@@ -507,21 +497,21 @@ private fun StepButton(label: String, onClick: () -> Unit) {
         onClick = onClick,
         shape = RoundedCornerShape(6.dp),
         color = HudAccent,
-        modifier = Modifier.size(40.dp),
+        modifier = Modifier.size(56.dp),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(
                 text = label,
                 color = HudBackground,
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = 20.sp,
+                fontSize = 28.sp,
             )
         }
     }
 }
 
 // -------------------------------------------------------------------------
-// Actions, gait selector and drive mode
+// Actions and gait selector
 // -------------------------------------------------------------------------
 
 @Composable
@@ -530,10 +520,6 @@ private fun ActionPanel(
     onStandUp: () -> Unit,
     onSitDown: () -> Unit,
     onGaitSelected: (Int) -> Unit,
-    onGaitNext: () -> Unit,
-    onGaitPrevious: () -> Unit,
-    onDriveMode: (DriveMode) -> Unit,
-    onStopAndSave: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -545,49 +531,36 @@ private fun ActionPanel(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ActionButton(
                 label = "STAND",
-                sublabel = "A",
                 color = HudSuccess,
                 onClick = onStandUp,
                 modifier = Modifier.weight(1f),
             )
             ActionButton(
                 label = "SIT",
-                sublabel = "B",
                 color = HudWarning,
                 onClick = onSitDown,
                 modifier = Modifier.weight(1f),
             )
-            ActionButton(
-                label = "SAVE / STOP",
-                sublabel = "STOP",
+
+            Spacer(Modifier.weight(0.4f))
+
+            Text(
+                "GAIT MODE",
+                style = HudLabelStyle.copy(fontSize = 12.sp),
                 color = HudTextSecondary,
-                onClick = onStopAndSave,
-                modifier = Modifier.weight(1f),
             )
-
-            Spacer(Modifier.width(10.dp))
-
-            Text("GAIT MODE", style = HudLabelStyle, color = HudTextSecondary)
-            Spacer(Modifier.width(6.dp))
-            OutlinedButton(onClick = onGaitPrevious, shape = RoundedCornerShape(6.dp)) {
-                Text("◀ L1", style = HudLabelStyle, color = HudTextPrimary)
-            }
-            Spacer(Modifier.width(6.dp))
-            OutlinedButton(onClick = onGaitNext, shape = RoundedCornerShape(6.dp)) {
-                Text("R1 ▶", style = HudLabelStyle, color = HudTextPrimary)
-            }
         }
 
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
 
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(GaitMode.entries) { gait ->
                 val selected = gait == state.gaitMode
@@ -598,53 +571,14 @@ private fun ActionPanel(
                 ) {
                     Text(
                         text = gait.label,
-                        style = HudLabelStyle,
+                        style = HudLabelStyle.copy(fontSize = 13.sp, letterSpacing = 0.6.sp),
                         color = if (selected) HudBackground else HudTextSecondary,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
-                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
+                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 16.dp),
                     )
                 }
             }
-        }
-
-        Spacer(Modifier.height(6.dp))
-        HorizontalDivider(color = HudOutline)
-        Spacer(Modifier.height(6.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("MODE", style = HudLabelStyle, color = HudTextSecondary)
-            Spacer(Modifier.width(8.dp))
-            DriveMode.entries.forEach { mode ->
-                val selected = state.driveMode == mode
-                OutlinedButton(
-                    onClick = { onDriveMode(mode) },
-                    shape = RoundedCornerShape(6.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = if (selected) HudAccent else HudTextSecondary,
-                    ),
-                ) {
-                    Text(mode.label, style = HudLabelStyle)
-                }
-                Spacer(Modifier.width(6.dp))
-            }
-
-            Spacer(Modifier.weight(1f))
-
-            Text(
-                text = String.format(
-                    Locale.US,
-                    "R %+.0f°  P %+.0f°  Y %+.0f°",
-                    state.telemetry.rpy[0],
-                    state.telemetry.rpy[1],
-                    state.telemetry.rpy[2],
-                ),
-                style = MonoValueStyle.copy(fontSize = 12.sp),
-                color = HudTextSecondary,
-            )
         }
     }
 }
@@ -657,7 +591,7 @@ private fun ActionPanel(
 private fun StatusDot(color: Color) {
     Box(
         modifier = Modifier
-            .size(9.dp)
+            .size(12.dp)
             .clip(RoundedCornerShape(50))
             .background(color),
     )
@@ -666,7 +600,6 @@ private fun StatusDot(color: Color) {
 @Composable
 private fun ActionButton(
     label: String,
-    sublabel: String,
     color: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -677,51 +610,27 @@ private fun ActionButton(
         color = HudSurfaceVariant,
         modifier = modifier,
     ) {
-        Column(
-            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+        Box(
+            modifier = Modifier.padding(vertical = 14.dp, horizontal = 8.dp),
+            contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = label,
-                style = HudLabelStyle,
+                style = HudLabelStyle.copy(fontSize = 17.sp, letterSpacing = 1.sp),
                 color = color,
-            )
-            Text(
-                text = sublabel,
-                style = HudLabelStyle.copy(fontSize = 8.sp),
-                color = HudTextSecondary,
             )
         }
     }
 }
 
 // -------------------------------------------------------------------------
-// Range / unit helpers
+// Value helpers
 // -------------------------------------------------------------------------
 
-/** Normalized [-1, 1] for axis mode (int16 with deadzone), physical values for complex mode. */
-private val POSE_RANGE = -1f..1f
-private const val POSE_STEP = 0.1f
-private const val AXIS_STEP = 0.1f
-private const val COMPLEX_STEP = 0.05f
+/** Normalized range shared by every parameter (values are scaled per axis). */
+private val VALUE_RANGE = -1f..1f
 
-private fun velocityRange(mode: DriveMode, isAngle: Boolean): ClosedFloatingPointRange<Float> =
-    when (mode) {
-        DriveMode.AXIS -> -1f..1f
-        DriveMode.COMPLEX -> if (isAngle) {
-            -Lite3Protocol.RANGE_COMPLEX_ANGULAR.toFloat()..Lite3Protocol.RANGE_COMPLEX_ANGULAR.toFloat()
-        } else {
-            -Lite3Protocol.RANGE_COMPLEX_X.toFloat()..Lite3Protocol.RANGE_COMPLEX_X.toFloat()
-        }
-    }
-
-private fun velocityStep(mode: DriveMode, isAngle: Boolean): Float =
-    if (mode == DriveMode.AXIS) AXIS_STEP else COMPLEX_STEP
-
-private fun unitLabel(mode: DriveMode, isAngle: Boolean): String =
-    when (mode) {
-        DriveMode.AXIS -> "normalized [-1.00 … +1.00]"
-        DriveMode.COMPLEX -> if (isAngle) "rad/s  [-1.50 … +1.50]" else "m/s  [-1.00 … +1.00]"
-    }
+/** Button step size for the `-` / `+` controls. */
+private const val VALUE_STEP = 0.1f
 
 private fun formatValue(value: Float): String = String.format(Locale.US, "%+.2f", value)

@@ -53,12 +53,8 @@ class MainActivity : ComponentActivity() {
                     onStandUp = { viewModel.standUp() },
                     onSitDown = { viewModel.sitDown() },
                     onGaitSelected = { viewModel.setGaitMode(it) },
-                    onGaitNext = { viewModel.setGaitMode(nextGait(state.gaitMode).id) },
-                    onGaitPrevious = { viewModel.setGaitMode(previousGait(state.gaitMode).id) },
-                    onDriveMode = { viewModel.setDriveMode(it) },
                     onEmergencyStop = { viewModel.emergencyStop() },
                     onClearEmergency = { viewModel.clearEmergencyStop() },
-                    onStopAndSave = { viewModel.stopAndSave() },
                 )
             }
         }
