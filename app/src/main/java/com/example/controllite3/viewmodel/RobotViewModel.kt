@@ -75,7 +75,7 @@ class RobotViewModel : ViewModel(), RobotController {
             localPort = localPort,
             telemetryPort = telemetryPort,
         )
-        _uiState.update { it.copy(connection = connection, lastEvent = "Conectando a ${connection.robotIp}…") }
+        _uiState.update { it.copy(connection = connection, lastEvent = "Connecting to ${connection.robotIp}…") }
         networkClient.start(connection)
         connected = true
         startAxisSender()
@@ -90,14 +90,14 @@ class RobotViewModel : ViewModel(), RobotController {
         _uiState.update {
             it.copy(
                 connection = it.connection.copy(connected = false),
-                lastEvent = "Desconectado",
+                lastEvent = "Disconnected",
             )
         }
     }
 
     /** Cambia el modo de conducción (ejes int16 vs comandos complejos double). */
     fun setDriveMode(mode: DriveMode) {
-        _uiState.update { it.copy(driveMode = mode, lastEvent = "Modo: ${mode.label}") }
+        _uiState.update { it.copy(driveMode = mode, lastEvent = "Mode: ${mode.label}") }
     }
 
     // ---------------------------------------------------------------------
@@ -120,7 +120,7 @@ class RobotViewModel : ViewModel(), RobotController {
         if (state.connection.lastTelemetryAtMs > 0L) {
             when {
                 state.isStanding -> {
-                    _uiState.update { it.copy(lastEvent = "Ya está de pie (${state.status.label})") }
+                    _uiState.update { it.copy(lastEvent = "Already standing (${state.status.label})") }
                     return
                 }
 
@@ -139,7 +139,7 @@ class RobotViewModel : ViewModel(), RobotController {
         if (state.connection.lastTelemetryAtMs > 0L) {
             when {
                 state.isSitting -> {
-                    _uiState.update { it.copy(lastEvent = "Ya está sentado (${state.status.label})") }
+                    _uiState.update { it.copy(lastEvent = "Already sitting (${state.status.label})") }
                     return
                 }
 
@@ -195,7 +195,7 @@ class RobotViewModel : ViewModel(), RobotController {
                 orientation = BodyOrientation(),
                 emergencyStopped = true,
                 poseMode = false,
-                lastEvent = "PARADA DE EMERGENCIA",
+                lastEvent = "EMERGENCY STOP",
             )
         }
     }
@@ -205,13 +205,13 @@ class RobotViewModel : ViewModel(), RobotController {
         networkClient.sendSimple(Lite3Protocol.CMD_STOP_AND_SAVE)
         _velocity.value = VelocityCommand()
         _uiState.update {
-            it.copy(velocity = VelocityCommand(), lastEvent = "Parada y guardado")
+            it.copy(velocity = VelocityCommand(), lastEvent = "Stop and save")
         }
     }
 
     /** Limpia el flag de emergencia para permitir volver a mover el robot. */
     fun clearEmergencyStop() {
-        _uiState.update { it.copy(emergencyStopped = false, lastEvent = "Emergencia despejada") }
+        _uiState.update { it.copy(emergencyStopped = false, lastEvent = "Emergency cleared") }
     }
 
     // ---------------------------------------------------------------------

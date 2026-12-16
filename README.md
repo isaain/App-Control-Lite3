@@ -11,8 +11,10 @@ en horizontal).
 - **Entrada dual**:
   - Mando físico (`onGenericMotionEvent` + `onKeyDown`/`onKeyUp`): sticks,
     D-Pad, A/B/X/Y, L1/L2/R1/R2, Start/Select.
-  - Táctil: dos joysticks virtuales, botones de acción, selector de gait,
-    configuración de IP/puertos y **parada de emergencia** siempre visible.
+  - Táctil: controles `-`/`+` con entrada numérica absoluta y `SET` para los
+    cinco parámetros (Forward/Lateral/Angular Velocity, Pan/Tilt Angle), botones
+    de acción, selector de gait, configuración de IP/puertos y **parada de
+    emergencia** siempre visible.
 - **Modo inmersivo** a pantalla completa y orientación `sensorLandscape`.
 - **Arquitectura MVVM** con corrutinas (`Dispatchers.IO` para red UDP,
   `StateFlow` para la UI).
@@ -137,7 +139,7 @@ app/src/main/java/com/example/controllite3/
 ├── input/                         GamepadInputHandler (Retroid Pocket 4)
 ├── viewmodel/                     RobotViewModel (MVVM, implements RobotController)
 └── ui/
-    ├── components/                VirtualJoystick, GeniaLogo (drawable real)
+    ├── components/                GeniaLogo (drawable real)
     ├── screen/                    RobotControlScreen (HUD)
     └── theme/                     Color, Theme, Type
 ```
