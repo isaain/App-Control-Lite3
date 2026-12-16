@@ -2,10 +2,26 @@ package com.example.controllite3.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val Purple80 = Color(0xFFD0BCFF)
-val PurpleGrey80 = Color(0xFFCCC2DC)
-val Pink80 = Color(0xFFEFB8C8)
+// Paleta táctica oscura de alto contraste (HUD).
+val HudBackground = Color(0xFF0A0E12)
+val HudSurface = Color(0xFF131A22)
+val HudSurfaceVariant = Color(0xFF1B2530)
+val HudOutline = Color(0xFF2A3A4A)
 
-val Purple40 = Color(0xFF6650a4)
-val PurpleGrey40 = Color(0xFF625b71)
-val Pink40 = Color(0xFF7D5260)
+val HudAccent = Color(0xFF22D3EE)        // Cian: valores y telemetría
+val HudAccentDim = Color(0xFF0E7490)
+val HudSuccess = Color(0xFF34D399)       // Verde: conectado
+val HudWarning = Color(0xFFFBBF24)       // Ámbar: advertencia
+val HudDanger = Color(0xFFEF4444)        // Rojo: parada de emergencia
+val HudDangerDark = Color(0xFF7F1D1D)
+
+val HudTextPrimary = Color(0xFFE6EDF3)
+val HudTextSecondary = Color(0xFF8B9DAF)
+
+// Alias con los nombres originales del proyecto para no romper referencias.
+val Purple80 = HudAccent
+val PurpleGrey80 = HudTextSecondary
+val Pink80 = HudAccent
+val Purple40 = HudAccentDim
+val PurpleGrey40 = HudTextSecondary
+val Pink40 = HudAccent
