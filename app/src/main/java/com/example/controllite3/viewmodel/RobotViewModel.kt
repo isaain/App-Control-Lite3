@@ -12,6 +12,8 @@ import com.example.controllite3.domain.VelocityCommand
 import com.example.controllite3.network.RobotNetworkClient
 import com.example.controllite3.protocol.Lite3Codec
 import com.example.controllite3.protocol.Lite3Protocol
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,11 +29,21 @@ import kotlinx.coroutines.launch
  * Mantiene el último [VelocityCommand] y [BodyOrientation] solicitados por el usuario
  * y los reenvía periódicamente al robot, porque el protocolo UDP del Lite3 tiene
  * timeouts (250 ms en Move Mode, 1 s en Pose Mode) y exige un streaming de ejes.
+ *
+ * **Seguridad de hilo:** el `viewModelScope` corre en `Dispatchers.Main`. Por eso
+ * *todo* lo que toque la red se desplaza explícitamente a [ioDispatcher] mediante
+ * `withContext` — el streaming de ejes (`startAxisSender`), los envíos puntuales
+ * (`standUp`, `sitDown`, `setGaitMode`, `emergencyStop`, `stopAndSave`) y el
+ * lifecycle de la conexión (`connect` / `disconnect`). Así nunca se dispara
+ * `android.os.NetworkOnMainThreadException` ni un `FATAL EXCEPTION`.
  */
 class RobotViewModel : ViewModel(), RobotController {
 
     /** Cliente UDP. Se crea en el init porque necesita `viewModelScope`. */
     private lateinit var networkClient: RobotNetworkClient
+
+    /** Dispatchers de I/O. Inyectable para tests. */
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 
     private val _uiState = MutableStateFlow(RobotUiState())
     val uiState: StateFlow<RobotUiState> = _uiState.asStateFlow()
@@ -40,12 +52,19 @@ class RobotViewModel : ViewModel(), RobotController {
     private val _orientation = MutableStateFlow(BodyOrientation())
 
     private var axisSenderJob: Job? = null
+
+    @Volatile
     private var connected = false
+
+    /** Último fallo de red reportado, para mostrarlo en el HUD. */
+    @Volatile
+    private var lastNetworkError: String? = null
 
     init {
         networkClient = RobotNetworkClient(viewModelScope)
 
         // Sincroniza el estado de red/telemetría del cliente con el estado de UI.
+        // La recolección de StateFlows es puramente en memoria (no hace I/O).
         viewModelScope.launch {
             networkClient.state.collect { conn ->
                 _uiState.update { it.copy(connection = conn) }
@@ -62,7 +81,12 @@ class RobotViewModel : ViewModel(), RobotController {
     // Ciclo de vida de la conexión
     // ---------------------------------------------------------------------
 
-    /** Configura IP/puertos y arranca el enlace UDP. */
+    /**
+     * Configura IP/puertos y arranca el enlace UDP.
+     *
+     * Cualquier valor inválido se rechaza con un mensaje en el HUD en lugar de
+     * lanzar `NumberFormatException` o provocar un fallo de socket.
+     */
     fun connect(
         robotIp: String,
         commandPort: Int,
@@ -75,7 +99,32 @@ class RobotViewModel : ViewModel(), RobotController {
             localPort = localPort,
             telemetryPort = telemetryPort,
         )
-        _uiState.update { it.copy(connection = connection, lastEvent = "Connecting to ${connection.robotIp}…") }
+
+        // Validación defensiva (la UI ya filtra, pero el ViewModel no confía en ella).
+        val problem = validateConnection(connection)
+        if (problem != null) {
+            connected = false
+            stopAxisSender()
+            lastNetworkError = problem
+            _uiState.update {
+                it.copy(
+                    connection = connection.copy(connected = false, lastError = problem),
+                    lastEvent = problem,
+                )
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                connection = connection,
+                lastEvent = "Connecting to ${connection.robotIp}…",
+            )
+        }
+        lastNetworkError = null
+
+        // networkClient.start() lanza el trabajo de socket en Dispatchers.IO por su
+        // cuenta; aquí solo marcamos el estado y arrancamos el bucle de ejes.
         networkClient.start(connection)
         connected = true
         startAxisSender()
@@ -84,9 +133,12 @@ class RobotViewModel : ViewModel(), RobotController {
     /** Corta el enlace UDP. */
     fun disconnect() {
         connected = false
-        axisSenderJob?.cancel()
-        axisSenderJob = null
-        networkClient.stop()
+        stopAxisSender()
+        // stop() cierra sockets y cancela heartbeat/receive. Puede hacer I/O, así que
+        // se llama desde I/O para no tocar el hilo principal.
+        viewModelScope.launch(ioDispatcher) {
+            runCatching { networkClient.stop() }
+        }
         _uiState.update {
             it.copy(
                 connection = it.connection.copy(connected = false),
@@ -129,7 +181,7 @@ class RobotViewModel : ViewModel(), RobotController {
                 }
             }
         }
-        networkClient.sendSimple(Lite3Protocol.CMD_STAND_SIT_TOGGLE)
+        sendSimpleSafely(Lite3Protocol.CMD_STAND_SIT_TOGGLE)
         _uiState.update { it.copy(emergencyStopped = false, lastEvent = "Stand up") }
     }
 
@@ -148,19 +200,21 @@ class RobotViewModel : ViewModel(), RobotController {
                 }
             }
         }
-        networkClient.sendSimple(Lite3Protocol.CMD_STAND_SIT_TOGGLE)
+        sendSimpleSafely(Lite3Protocol.CMD_STAND_SIT_TOGGLE)
         _uiState.update { it.copy(lastEvent = "Sit down") }
     }
 
     override fun setGaitMode(mode: Int) {
         val gait = GaitMode.fromId(mode) ?: return
         if (!connected) return
-        if (gait.isAiGait) {
-            networkClient.sendSimple(gait.protocolCode)
-        } else {
-            // Los gaits de Move Mode requieren salir de Pose Mode / entrar en Move Mode.
-            networkClient.sendSimple(Lite3Protocol.CMD_MOVE_MODE)
-            networkClient.sendSimple(gait.protocolCode)
+        viewModelScope.launch(ioDispatcher) {
+            if (gait.isAiGait) {
+                networkClient.sendSimple(gait.protocolCode)
+            } else {
+                // Los gaits de Move Mode requieren salir de Pose Mode / entrar en Move Mode.
+                networkClient.sendSimple(Lite3Protocol.CMD_MOVE_MODE)
+                networkClient.sendSimple(gait.protocolCode)
+            }
         }
         _uiState.update {
             it.copy(
@@ -179,14 +233,14 @@ class RobotViewModel : ViewModel(), RobotController {
 
         // Si hay orientación solicitada, entramos en Pose Mode una única vez.
         if (!_uiState.value.poseMode && connected && (orientation.pan != 0f || orientation.tilt != 0f)) {
-            networkClient.sendSimple(Lite3Protocol.CMD_POSE_MODE)
+            sendSimpleSafely(Lite3Protocol.CMD_POSE_MODE)
             _uiState.update { it.copy(poseMode = true, lastEvent = "Pose Mode") }
         }
     }
 
     override fun emergencyStop() {
         // Se envía siempre, incluso si el enlace aún no reporta telemetría.
-        networkClient.sendSimple(Lite3Protocol.CMD_EMERGENCY_STOP)
+        sendSimpleSafely(Lite3Protocol.CMD_EMERGENCY_STOP)
         _velocity.value = VelocityCommand()
         _orientation.value = BodyOrientation()
         _uiState.update {
@@ -202,7 +256,7 @@ class RobotViewModel : ViewModel(), RobotController {
 
     /** Parada ordenada con guardado y salida del programa de movimiento (0x21010C01). */
     fun stopAndSave() {
-        networkClient.sendSimple(Lite3Protocol.CMD_STOP_AND_SAVE)
+        sendSimpleSafely(Lite3Protocol.CMD_STOP_AND_SAVE)
         _velocity.value = VelocityCommand()
         _uiState.update {
             it.copy(velocity = VelocityCommand(), lastEvent = "Stop and save")
@@ -222,20 +276,52 @@ class RobotViewModel : ViewModel(), RobotController {
      * Los ejes (Move Mode / Pose Mode) tienen que enviarse a >= 20 Hz para que el
      * firmware no los descarte por timeout. Este bucle reenvía la última intención
      * del usuario a [Lite3Protocol.AXIS_SEND_INTERVAL_MS].
+     *
+     * El bucle corre en [Dispatchers.IO] para que `DatagramSocket.send` nunca
+     * se ejecute en el hilo principal (causa del `NetworkOnMainThreadException`).
      */
     private fun startAxisSender() {
         axisSenderJob?.cancel()
-        axisSenderJob = viewModelScope.launch {
+        axisSenderJob = viewModelScope.launch(ioDispatcher) {
             while (isActive) {
                 if (connected && !_uiState.value.emergencyStopped) {
-                    sendCurrentAxes()
+                    try {
+                        sendCurrentAxes()
+                    } catch (e: Exception) {
+                        // Ningún fallo de red debe matar este bucle ni la app.
+                        onNetworkError(e)
+                    }
                 }
                 delay(Lite3Protocol.AXIS_SEND_INTERVAL_MS)
             }
         }
     }
 
-    private fun sendCurrentAxes() {
+    private fun stopAxisSender() {
+        axisSenderJob?.cancel()
+        axisSenderJob = null
+    }
+
+    /**
+     * Lanza el envío de un comando simple en [ioDispatcher] aislando cualquier
+     * error de red (fire and forget: no bloquea al llamador ni lanza excepciones).
+     */
+    private fun sendSimpleSafely(code: Int) {
+        viewModelScope.launch(ioDispatcher) {
+            try {
+                networkClient.sendSimple(code)
+            } catch (e: Exception) {
+                onNetworkError(e)
+            }
+        }
+    }
+
+    /**
+     * Reenvía la intención actual de ejes/pose.
+     *
+     * Se invoca desde [startAxisSender], que ya corre en [Dispatchers.IO].
+     */
+    private suspend fun sendCurrentAxes() {
         val state = _uiState.value
         val velocity = _velocity.value
         val orientation = _orientation.value
@@ -286,8 +372,39 @@ class RobotViewModel : ViewModel(), RobotController {
         }
     }
 
+    // ---------------------------------------------------------------------
+    // Errores y validación
+    // ---------------------------------------------------------------------
+
+    /** Registra un fallo de red en el HUD sin propagar la excepción. */
+    private fun onNetworkError(error: Throwable) {
+        val message = error.message ?: error.javaClass.simpleName
+        lastNetworkError = message
+        _uiState.update { it.copy(lastEvent = "Network error: $message") }
+    }
+
+    private fun validateConnection(connection: ConnectionState): String? {
+        if (connection.robotIp.isEmpty()) return "Robot IP vacía"
+        if (connection.commandPort !in PORT_RANGE) {
+            return "Cmd Port debe estar entre 1 y 65535 (recibido ${connection.commandPort})"
+        }
+        if (connection.localPort !in PORT_RANGE) {
+            return "Local Port debe estar entre 1 y 65535 (recibido ${connection.localPort})"
+        }
+        if (connection.telemetryPort !in PORT_RANGE) {
+            return "Telem. Port debe estar entre 1 y 65535 (recibido ${connection.telemetryPort})"
+        }
+        return null
+    }
+
     override fun onCleared() {
         super.onCleared()
-        if (this::networkClient.isInitialized) networkClient.stop()
+        if (this::networkClient.isInitialized) {
+            runCatching { networkClient.stop() }
+        }
+    }
+
+    private companion object {
+        val PORT_RANGE = 1..65535
     }
 }

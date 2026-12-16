@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,6 +24,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,7 +42,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.controllite3.domain.ConnectionState
 import com.example.controllite3.domain.GaitMode
 import com.example.controllite3.domain.RobotUiState
 import com.example.controllite3.ui.components.GeniaLogo
@@ -142,6 +144,8 @@ private fun TopBar(
     var commandPort by remember { mutableStateOf(state.connection.commandPort.toString()) }
     var localPort by remember { mutableStateOf(state.connection.localPort.toString()) }
     var telemetryPort by remember { mutableStateOf(state.connection.telemetryPort.toString()) }
+    // Error de validación local del panel de red (se muestra en el HUD).
+    var configError by remember { mutableStateOf<String?>(null) }
 
     Column {
         Row(
@@ -249,52 +253,89 @@ private fun TopBar(
 
         if (showConfig) {
             Spacer(Modifier.height(6.dp))
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
                     .background(HudSurface)
                     .border(1.dp, HudOutline, RoundedCornerShape(8.dp))
                     .padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                NetworkField("Robot IP", ip, Modifier.weight(1.4f)) { ip = it }
-                NetworkField("Cmd Port", commandPort, Modifier.weight(0.9f)) { commandPort = it }
-                NetworkField("Local Port", localPort, Modifier.weight(0.9f)) { localPort = it }
-                NetworkField("Telem. Port", telemetryPort, Modifier.weight(0.9f)) { telemetryPort = it }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    NetworkField("Robot IP", ip, Modifier.weight(1.4f)) { ip = it }
+                    NetworkField("Cmd Port", commandPort, Modifier.weight(0.9f)) { commandPort = it }
+                    NetworkField("Local Port", localPort, Modifier.weight(0.9f)) { localPort = it }
+                    NetworkField("Telem. Port", telemetryPort, Modifier.weight(0.9f)) { telemetryPort = it }
 
-                Button(
-                    onClick = {
-                        onConnect(
-                            ip,
-                            commandPort.toIntOrNull() ?: ConnectionState.DEFAULT_COMMAND_PORT,
-                            localPort.toIntOrNull() ?: ConnectionState.DEFAULT_LOCAL_PORT,
-                            telemetryPort.toIntOrNull() ?: ConnectionState.DEFAULT_TELEMETRY_PORT,
+                    Button(
+                        onClick = {
+                            // Parseo seguro: nunca NumberFormatException, nunca cierre de app.
+                            // Si algo no es un puerto válido se muestra en el HUD.
+                            val cmd = parsePort(commandPort)
+                            val local = parsePort(localPort)
+                            val tele = parsePort(telemetryPort)
+                            when {
+                                ip.isBlank() ->
+                                    configError = "Robot IP vacía"
+
+                                cmd == null ->
+                                    configError = "Cmd Port inválido (1..65535)"
+
+                                local == null ->
+                                    configError = "Local Port inválido (1..65535)"
+
+                                tele == null ->
+                                    configError = "Telem. Port inválido (1..65535)"
+
+                                else -> {
+                                    configError = null
+                                    onConnect(ip, cmd, local, tele)
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = HudAccent,
+                            contentColor = HudBackground,
+                        ),
+                        modifier = Modifier.height(52.dp),
+                    ) {
+                        Text(
+                            "CONNECT",
+                            style = HudLabelStyle.copy(fontSize = 12.sp),
+                            color = HudBackground,
                         )
-                    },
-                    shape = RoundedCornerShape(6.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = HudAccent,
-                        contentColor = HudBackground,
-                    ),
-                    modifier = Modifier.height(52.dp),
-                ) {
-                    Text(
-                        "CONNECT",
-                        style = HudLabelStyle.copy(fontSize = 12.sp),
-                        color = HudBackground,
-                    )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            configError = null
+                            onDisconnect()
+                        },
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.height(52.dp),
+                    ) {
+                        Text(
+                            "DISCONNECT",
+                            style = HudLabelStyle.copy(fontSize = 12.sp),
+                            color = HudTextSecondary,
+                        )
+                    }
                 }
-                OutlinedButton(
-                    onClick = onDisconnect,
-                    shape = RoundedCornerShape(6.dp),
-                    modifier = Modifier.height(52.dp),
-                ) {
+
+                // Mensaje de error del panel (validación local) y/o del cliente UDP.
+                val message = configError ?: state.connection.lastError
+                if (message != null) {
                     Text(
-                        "DISCONNECT",
+                        text = message,
                         style = HudLabelStyle.copy(fontSize = 12.sp),
-                        color = HudTextSecondary,
+                        color = HudDanger,
+                        maxLines = 2,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
@@ -314,7 +355,18 @@ private fun NetworkField(
         onValueChange = onChange,
         label = { Text(label, style = HudLabelStyle) },
         singleLine = true,
-        textStyle = MonoValueStyle.copy(fontSize = 15.sp),
+        maxLines = 1,
+        // Color explícito de alto contraste: el valor (IP / puerto) debe leerse
+        // siempre sobre el fondo oscuro del HUD.
+        textStyle = MonoValueStyle.copy(fontSize = 15.sp, color = VALUE_TEXT_COLOR),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = VALUE_TEXT_COLOR,
+            unfocusedTextColor = VALUE_TEXT_COLOR,
+            disabledTextColor = VALUE_TEXT_COLOR,
+            focusedBorderColor = HudAccent,
+            unfocusedBorderColor = HudOutline,
+            cursorColor = HudAccent,
+        ),
         modifier = modifier,
     )
 }
@@ -448,14 +500,30 @@ private fun ParameterRow(
                 error = null
             },
             singleLine = true,
+            maxLines = 1,
             isError = error != null,
-            textStyle = MonoValueStyle.copy(fontSize = 18.sp),
+            // Color de texto explícito de alto contraste: en la pantalla de 4.7"
+            // el campo quedaba con el color por defecto y el valor no se leía.
+            textStyle = MonoValueStyle.copy(
+                fontSize = 18.sp,
+                color = VALUE_TEXT_COLOR,
+            ),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = VALUE_TEXT_COLOR,
+                unfocusedTextColor = VALUE_TEXT_COLOR,
+                disabledTextColor = VALUE_TEXT_COLOR,
+                focusedBorderColor = HudAccent,
+                unfocusedBorderColor = HudOutline,
+                cursorColor = HudAccent,
+            ),
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Decimal,
                 imeAction = ImeAction.Done,
             ),
             keyboardActions = KeyboardActions(onDone = { applyText() }),
-            modifier = Modifier.width(130.dp),
+            // Ancho mínimo garantizado: el padding interno de OutlinedTextField
+            // (16dp x 2) recortaba "+0.00" cuando el campo era demasiado estrecho.
+            modifier = Modifier.widthIn(min = VALUE_FIELD_MIN_WIDTH),
         )
 
         Spacer(Modifier.width(8.dp))
@@ -534,6 +602,8 @@ private fun ActionPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // Los botones de acción toman el ancho disponible; el chip de GAIT MODE
+            // no usa weight para que nunca se comprima ni se recorte en 1334x750.
             ActionButton(
                 label = "STAND",
                 color = HudSuccess,
@@ -550,9 +620,11 @@ private fun ActionPanel(
             Spacer(Modifier.weight(0.4f))
 
             Text(
-                "GAIT MODE",
+                text = "GAIT MODE",
                 style = HudLabelStyle.copy(fontSize = 12.sp),
                 color = HudTextSecondary,
+                maxLines = 1,
+                softWrap = false,
             )
         }
 
@@ -561,6 +633,9 @@ private fun ActionPanel(
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            // contentPadding final: el último chip no queda pegado ni recortado
+            // contra el borde derecho del panel en pantallas de 4.7".
+            contentPadding = PaddingValues(start = 2.dp, end = 2.dp),
         ) {
             items(GaitMode.entries) { gait ->
                 val selected = gait == state.gaitMode
@@ -575,6 +650,7 @@ private fun ActionPanel(
                         color = if (selected) HudBackground else HudTextSecondary,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(vertical = 12.dp, horizontal = 16.dp),
                     )
                 }
@@ -632,5 +708,30 @@ private val VALUE_RANGE = -1f..1f
 
 /** Button step size for the `-` / `+` controls. */
 private const val VALUE_STEP = 0.1f
+
+/**
+ * Ancho mínimo del campo numérico.
+ *
+ * `OutlinedTextField` añade 16dp de padding interno a cada lado, así que un
+ * campo de 76dp sólo deja ~44dp útiles: justo para "+0.00" en monoespaciada a
+ * 18sp. Por debajo de eso el valor se recorta y parece vacío.
+ */
+private val VALUE_FIELD_MIN_WIDTH = 92.dp
+
+/** Color explícito de alto contraste para los valores numéricos y los botones. */
+private val VALUE_TEXT_COLOR = Color.White
+
+/** Rango válido de cualquier puerto UDP. */
+private val PORT_RANGE = 1..65535
+
+/**
+ * Parsea un puerto escrito en el panel de red.
+ *
+ * Devuelve null si no es un número o si está fuera de `1..65535`, de modo que el
+ * llamador pueda mostrar un error en el HUD en lugar de lanzar
+ * `NumberFormatException` (uno de los crashes originales al pulsar CONNECT).
+ */
+private fun parsePort(raw: String): Int? =
+    raw.trim().toIntOrNull()?.takeIf { it in PORT_RANGE }
 
 private fun formatValue(value: Float): String = String.format(Locale.US, "%+.2f", value)
