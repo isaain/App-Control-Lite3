@@ -175,7 +175,11 @@ class RobotViewModel : ViewModel(), RobotController {
     // ---------------------------------------------------------------------
 
     override fun setVelocity(vel_f: Float, vel_l: Float, vel_a: Float) {
-        if (_uiState.value.emergencyStopped) return
+        // Con E-STOP activo no se acepta mover: pero el comando de parada
+        // (los 3 ejes a cero, que es lo que envía ZERO / STOP VEL) siempre
+        // se aplica, para que el operador nunca se quede sin poder cortar.
+        val allZero = vel_f == 0f && vel_l == 0f && vel_a == 0f
+        if (_uiState.value.emergencyStopped && !allZero) return
         val velocity = VelocityCommand(vel_f, vel_l, vel_a)
         _velocity.value = velocity
         _uiState.update { it.copy(velocity = velocity) }
