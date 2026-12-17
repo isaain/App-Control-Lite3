@@ -92,12 +92,17 @@ enum class DriveMode(val label: String) {
 
 /**
  * Estado del enlace UDP. La UI usa [telemetryAgeMs] para avisar si el robot deja de responder.
+ *
+ * La conexión con el Lite3 es **fija**: la IP y los puertos son constantes
+ * ([FIXED_ROBOT_IP], [FIXED_COMMAND_PORT], [FIXED_LOCAL_PORT], [FIXED_TELEMETRY_PORT])
+ * y no se editan desde la interfaz. Los campos se mantienen en el data class solo
+ * para poder describir el enlace en pruebas y en el HUD.
  */
 data class ConnectionState(
-    val robotIp: String = DEFAULT_ROBOT_IP,
-    val commandPort: Int = DEFAULT_COMMAND_PORT,
-    val localPort: Int = DEFAULT_LOCAL_PORT,
-    val telemetryPort: Int = DEFAULT_TELEMETRY_PORT,
+    val robotIp: String = FIXED_ROBOT_IP,
+    val commandPort: Int = FIXED_COMMAND_PORT,
+    val localPort: Int = FIXED_LOCAL_PORT,
+    val telemetryPort: Int = FIXED_TELEMETRY_PORT,
     val connected: Boolean = false,
     val lastTelemetryAtMs: Long = 0L,
     val lastSendAtMs: Long = 0L,
@@ -110,10 +115,29 @@ data class ConnectionState(
         get() = if (lastTelemetryAtMs == 0L) -1L else (System.currentTimeMillis() - lastTelemetryAtMs)
 
     companion object {
-        const val DEFAULT_ROBOT_IP = "192.168.1.120"
-        const val DEFAULT_COMMAND_PORT = 43893
-        const val DEFAULT_LOCAL_PORT = 43893
-        const val DEFAULT_TELEMETRY_PORT = 43897
+        /** IP fija del motion host del DeepRobotics Lite3. */
+        const val FIXED_ROBOT_IP = "192.168.2.1"
+
+        /** Puerto fijo de comandos (motion host). */
+        const val FIXED_COMMAND_PORT = 43893
+
+        /** Puerto local fijo donde escuchamos la telemetría. */
+        const val FIXED_LOCAL_PORT = 43893
+
+        /** Puerto fijo de telemetría del robot. */
+        const val FIXED_TELEMETRY_PORT = 43897
+
+        /** Alias históricos usados por el HUD y los tests. */
+        const val DEFAULT_ROBOT_IP = FIXED_ROBOT_IP
+        const val DEFAULT_COMMAND_PORT = FIXED_COMMAND_PORT
+        const val DEFAULT_LOCAL_PORT = FIXED_LOCAL_PORT
+        const val DEFAULT_TELEMETRY_PORT = FIXED_TELEMETRY_PORT
+
+        /**
+         * Enlace fijo que se usa al abrir la app: no hay campos editables en la UI.
+         * El usuario nunca configura IP ni puertos.
+         */
+        val FIXED: ConnectionState = ConnectionState()
     }
 }
 

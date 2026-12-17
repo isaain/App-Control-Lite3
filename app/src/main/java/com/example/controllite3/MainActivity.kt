@@ -44,10 +44,8 @@ class MainActivity : ComponentActivity() {
 
                 RobotControlScreen(
                     state = state,
-                    onConnect = { ip, cmdPort, localPort, telemetryPort ->
-                        viewModel.connect(ip, cmdPort, localPort, telemetryPort)
-                    },
-                    onDisconnect = { viewModel.disconnect() },
+                    // La conexión es automática con los valores fijos del Lite3
+                    // (192.168.2.1). La UI ya no expone IP ni puertos editables.
                     onVelocity = { f, l, a -> viewModel.setVelocity(f, l, a) },
                     onOrientation = { pan, tilt -> viewModel.setBodyOrientation(pan, tilt) },
                     onStandUp = { viewModel.standUp() },

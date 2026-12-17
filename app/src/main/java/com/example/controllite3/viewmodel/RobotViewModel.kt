@@ -13,8 +13,10 @@ import com.example.controllite3.network.RobotNetworkClient
 import com.example.controllite3.protocol.Lite3Codec
 import com.example.controllite3.protocol.Lite3Protocol
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * ViewModel MVVM que implementa [RobotController].
@@ -29,6 +32,11 @@ import kotlinx.coroutines.launch
  * Mantiene el último [VelocityCommand] y [BodyOrientation] solicitados por el usuario
  * y los reenvía periódicamente al robot, porque el protocolo UDP del Lite3 tiene
  * timeouts (250 ms en Move Mode, 1 s en Pose Mode) y exige un streaming de ejes.
+ *
+ * **Autoconexión:** el `init` abre el enlace UDP con los valores **fijos** del Lite3
+ * (`192.168.2.1`, Cmd 43893, Local 43893, Telem. 43897). El usuario no configura IP
+ * ni puertos: no hay campos editables en la interfaz. Si el robot no responde, el
+ * cliente reintenta cada ~2,5 s y la app sigue abierta.
  *
  * **Seguridad de hilo:** el `viewModelScope` corre en `Dispatchers.Main`. Por eso
  * *todo* lo que toque la red se desplaza explícitamente a [ioDispatcher] mediante
@@ -60,6 +68,14 @@ class RobotViewModel : ViewModel(), RobotController {
     @Volatile
     private var lastNetworkError: String? = null
 
+    /**
+     * Enlace fijo del Lite3: `192.168.2.1`, Cmd 43893, Local 43893, Telem. 43897.
+     *
+     * La IP y los puertos **no se editan desde la UI**; viven como constantes en
+     * [ConnectionState] para que todos los módulos usen exactamente los mismos valores.
+     */
+    val fixedConnection: ConnectionState = ConnectionState.FIXED
+
     init {
         networkClient = RobotNetworkClient(viewModelScope)
 
@@ -75,6 +91,11 @@ class RobotViewModel : ViewModel(), RobotController {
                 _uiState.update { it.copy(telemetry = telemetry) }
             }
         }
+
+        // **Autoconexión**: al abrir la app se intenta el enlace con los valores
+        // fijos, sin que el usuario pulse nada. Si el robot no responde, el cliente
+        // reintenta en segundo plano cada ~2,5 s y la app nunca se cierra.
+        autoConnect()
     }
 
     // ---------------------------------------------------------------------
@@ -82,38 +103,34 @@ class RobotViewModel : ViewModel(), RobotController {
     // ---------------------------------------------------------------------
 
     /**
-     * Configura IP/puertos y arranca el enlace UDP.
+     * Conecta automáticamente con el enlace fijo del robot.
      *
-     * Cualquier valor inválido se rechaza con un mensaje en el HUD en lugar de
-     * lanzar `NumberFormatException` o provocar un fallo de socket.
+     * Se llama desde `init`; es idempotente y segura de re-invocar (por ejemplo al
+     * volver del estado `onStop`). No lanza nunca: los errores de socket se
+     * reportan en el HUD y se reintentan.
      */
-    fun connect(
-        robotIp: String,
-        commandPort: Int,
-        localPort: Int,
-        telemetryPort: Int,
-    ) {
-        val connection = ConnectionState(
-            robotIp = robotIp.trim(),
-            commandPort = commandPort,
-            localPort = localPort,
-            telemetryPort = telemetryPort,
-        )
+    fun autoConnect() {
+        connect()
+    }
 
-        // Validación defensiva (la UI ya filtra, pero el ViewModel no confía en ella).
-        val problem = validateConnection(connection)
-        if (problem != null) {
-            connected = false
-            stopAxisSender()
-            lastNetworkError = problem
-            _uiState.update {
-                it.copy(
-                    connection = connection.copy(connected = false, lastError = problem),
-                    lastEvent = problem,
-                )
-            }
-            return
-        }
+    /**
+     * Arranca el enlace UDP con la configuración **fija** del robot.
+     *
+     * Mantiene los parámetros antiguos solo por compatibilidad de firma: los
+     * valores recibidos se ignoran y se usan siempre las constantes
+     * [ConnectionState.FIXED_*], de modo que ninguna ruta de la app pueda abrir
+     * un enlace a una IP o puerto no previstos.
+     *
+     * No lanza: cualquier fallo se reporta en el HUD y se reintenta automáticamente.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun connect(
+        robotIp: String = fixedConnection.robotIp,
+        commandPort: Int = fixedConnection.commandPort,
+        localPort: Int = fixedConnection.localPort,
+        telemetryPort: Int = fixedConnection.telemetryPort,
+    ) {
+        val connection = fixedConnection
 
         _uiState.update {
             it.copy(
@@ -125,12 +142,13 @@ class RobotViewModel : ViewModel(), RobotController {
 
         // networkClient.start() lanza el trabajo de socket en Dispatchers.IO por su
         // cuenta; aquí solo marcamos el estado y arrancamos el bucle de ejes.
-        networkClient.start(connection)
+        runCatching { networkClient.start(connection) }
+            .onFailure { onNetworkError(it) }
         connected = true
         startAxisSender()
     }
 
-    /** Corta el enlace UDP. */
+    /** Corta el enlace UDP. La UI ya no expone este botón; se conserva por API. */
     fun disconnect() {
         connected = false
         stopAxisSender()
@@ -373,7 +391,7 @@ class RobotViewModel : ViewModel(), RobotController {
     }
 
     // ---------------------------------------------------------------------
-    // Errores y validación
+    // Errores
     // ---------------------------------------------------------------------
 
     /** Registra un fallo de red en el HUD sin propagar la excepción. */
@@ -383,28 +401,30 @@ class RobotViewModel : ViewModel(), RobotController {
         _uiState.update { it.copy(lastEvent = "Network error: $message") }
     }
 
-    private fun validateConnection(connection: ConnectionState): String? {
-        if (connection.robotIp.isEmpty()) return "Robot IP vacía"
-        if (connection.commandPort !in PORT_RANGE) {
-            return "Cmd Port debe estar entre 1 y 65535 (recibido ${connection.commandPort})"
-        }
-        if (connection.localPort !in PORT_RANGE) {
-            return "Local Port debe estar entre 1 y 65535 (recibido ${connection.localPort})"
-        }
-        if (connection.telemetryPort !in PORT_RANGE) {
-            return "Telem. Port debe estar entre 1 y 65535 (recibido ${connection.telemetryPort})"
-        }
-        return null
-    }
-
+    /**
+     * Cierre limpio: cancela el streaming de ejes, los sockets y las corrutinas.
+     *
+     * `onCleared` corre en el hilo principal, así que el cierre de sockets se hace
+     * en un dispatcher de I/O con `NonCancellable`: `viewModelScope` ya está
+     * cancelado aquí, pero el cierre de sockets debe completarse igualmente para
+     * no dejar el puerto local 43893 retenido (provocaría `BindException` al
+     * volver a abrir la app).
+     */
     override fun onCleared() {
-        super.onCleared()
+        stopAxisSender()
+        connected = false
         if (this::networkClient.isInitialized) {
-            runCatching { networkClient.stop() }
+            val client = networkClient
+            // Cierre en I/O, fuera del hilo principal y sin cancelable.
+            runCatching {
+                CoroutineScope(ioDispatcher).launch {
+                    withContext(NonCancellable) {
+                        runCatching { client.stop() }
+                    }
+                }
+            }
         }
-    }
-
-    private companion object {
-        val PORT_RANGE = 1..65535
+        super.onCleared()
     }
 }
+

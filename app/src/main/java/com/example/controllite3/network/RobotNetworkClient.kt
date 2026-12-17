@@ -29,9 +29,13 @@ import java.net.UnknownHostException
  * Cliente UDP del Lite3.
  *
  * Responsabilidades:
- *  - Enviar datagramas al motion host (IP/puerto configurables).
+ *  - Enviar datagramas al motion host **fijo** (`192.168.2.1`, ver [ConnectionState.FIXED]).
  *  - Enviar el heartbeat (`0x21040001`) a >= 2 Hz para que el robot no entre en timeout.
  *  - Escuchar en el puerto local las tramas `RobotStateUpload` (`0x0901`, 50 Hz).
+ *  - Reintentar la conexión automáticamente si el robot no responde o se cae el enlace.
+ *
+ * La IP y los puertos **no son configurables** desde la interfaz: son constantes del
+ * proyecto ([ConnectionState.FIXED_ROBOT_IP] y compaña).
  *
  * **Seguridad de hilo:** *ninguna* operación de socket (creación/bind, `send`, `receive`
  * o resolución de `InetAddress`) se ejecuta en el hilo principal. La API pública de
@@ -63,6 +67,12 @@ class RobotNetworkClient(
     private val _telemetry = MutableStateFlow(RobotTelemetry())
     val telemetry: StateFlow<RobotTelemetry> = _telemetry.asStateFlow()
 
+    /**
+     * Parámetros fijos del enlace. Se usan cuando no se pasa una [ConnectionState]
+     * explícita (caso normal de la app: IP y puertos no son editables desde la UI).
+     */
+    private val fixedConnection: ConnectionState = ConnectionState.FIXED
+
     /** Socket de envío (puerto efímero) y socket de escucha (puerto local). */
     @Volatile
     private var sendSocket: DatagramSocket? = null
@@ -73,24 +83,39 @@ class RobotNetworkClient(
     private var heartbeatJob: Job? = null
     private var receiveJob: Job? = null
 
+    /**
+     * Bucle de reconexión automática. Si el robot no responde al abrir la app o el
+     * enlace se cae, el cliente reintenta abrir los sockets cada
+     * [RECONNECT_DELAY_MS] sin intervención del usuario y sin cerrar la app.
+     */
+    private var reconnectJob: Job? = null
+
     @Volatile
     private var targetAddress: InetAddress? = null
 
     @Volatile
-    private var targetPort: Int = ConnectionState.DEFAULT_COMMAND_PORT
+    private var targetPort: Int = ConnectionState.FIXED_COMMAND_PORT
 
     @Volatile
     private var running: Boolean = false
 
     /** Puerto donde escuchamos telemetría (informativo, para el HUD). */
     @Volatile
-    private var telemetryPort: Int = ConnectionState.DEFAULT_TELEMETRY_PORT
+    private var telemetryPort: Int = ConnectionState.FIXED_TELEMETRY_PORT
+
+    /**
+     * Arranca el cliente con el enlace fijo del Lite3 (`192.168.2.1`).
+     *
+     * Es el punto de entrada normal de la app: no recibe parámetros porque la IP y
+     * los puertos no son editables desde la interfaz.
+     */
+    fun start() = start(fixedConnection)
 
     /**
      * Arranca el cliente con la configuración de red indicada.
      * Si ya había una sesión activa, la cierra limpiamente antes de abrir la nueva.
      *
-     * No lanza: cualquier fallo se reporta en [state].`lastError`.
+     * No lanza: cualquier fallo se reporta en [state].`lastError` y se reintenta.
      */
     fun start(connection: ConnectionState) {
         // Cierra cualquier sesión previa antes de abrir sockets nuevos, para no
@@ -116,10 +141,38 @@ class RobotNetworkClient(
 
         scope.launch(ioDispatcher.io) {
             // openSockets hace resolución DNS + bind: siempre en I/O.
-            val opened = openSockets(connection)
-            if (opened) {
+            if (openSockets(connection)) {
                 startReceiveLoop()
                 startHeartbeatLoop()
+            }
+            // El robot aún no responde (o no hay red): reintentar en segundo plano
+            // en lugar de dejar la app sin enlace hasta que el usuario toque algo.
+            ensureReconnectLoop(connection)
+        }
+    }
+
+    /**
+     * Arranca (una sola vez) el bucle de reconexión automática.
+     *
+     * El bucle reintenta cada [RECONNECT_DELAY_MS] mientras `running` sea true y el
+     * enlace siga sin estar establecido. Si ya hay un bucle vivo no se lanza otro:
+     * así no se acumulan corrutinas ni se pisan los sockets de una sesión activa.
+     */
+    private fun ensureReconnectLoop(connection: ConnectionState) {
+        if (!running) return
+        if (reconnectJob?.isActive == true) return
+        reconnectJob = scope.launch(ioDispatcher.io) {
+            while (running && isActive && !_state.value.connected) {
+                delay(RECONNECT_DELAY_MS)
+                if (!running || !isActive) break
+                // Si el enlace se recuperó por su cuenta, no tocamos nada.
+                if (_state.value.connected) break
+                // Limpia sockets y bucles antes de reintentar (evita BindException).
+                releaseSession()
+                if (openSockets(connection)) {
+                    startReceiveLoop()
+                    startHeartbeatLoop()
+                }
             }
         }
     }
@@ -127,17 +180,30 @@ class RobotNetworkClient(
     /** Cierra sockets y detiene las corrutinas de heartbeat y recepción. */
     fun stop() {
         running = false
+        reconnectJob?.cancel()
+        reconnectJob = null
+        releaseSession()
+        _state.value = _state.value.copy(connected = false)
+    }
+
+    /**
+     * Libera sockets y bucles activos sin tocar el flag [running], de modo que el
+     * cliente queda listo para un reintento de conexión.
+     *
+     * Puede hacer I/O (cierre de sockets en algunos OEM): se invoca en I/O.
+     */
+    private fun releaseSession() {
         heartbeatJob?.cancel()
         receiveJob?.cancel()
         heartbeatJob = null
         receiveJob = null
-        // El cierre de sockets puede hacer I/O en algunos OEM; se hace en I/O.
         val previousSend = sendSocket
         val previousReceive = receiveSocket
         sendSocket = null
         receiveSocket = null
         closeQuietly(previousSend)
         closeQuietly(previousReceive)
+        targetAddress = null
         _state.value = _state.value.copy(connected = false)
     }
 
@@ -215,19 +281,18 @@ class RobotNetworkClient(
      */
     private suspend fun openSockets(connection: ConnectionState): Boolean = withContext(ioDispatcher.io) {
         // 1) Resolución de nombre (puede bloquear / lanzar UnknownHostException).
+        // Un fallo aquí NO desactiva `running`: el enlace se reintenta cada
+        // RECONNECT_DELAY_MS mientras la app siga abierta.
         val address = try {
             InetAddress.getByName(connection.robotIp.trim())
         } catch (e: UnknownHostException) {
             fail("IP/host inválido: ${connection.robotIp} (${e.message})")
-            running = false
             return@withContext false
         } catch (e: SecurityException) {
             fail(describe("Sin permiso para resolver ${connection.robotIp}", e))
-            running = false
             return@withContext false
         } catch (e: RuntimeException) {
             fail(describe("No se pudo resolver ${connection.robotIp}", e))
-            running = false
             return@withContext false
         }
 
@@ -235,6 +300,8 @@ class RobotNetworkClient(
         targetPort = connection.commandPort
 
         // 2) Socket de envío: puerto efímero.
+        // Igual que en la resolución DNS, un fallo no desactiva `running`: el
+        // reintento automático volverá a intentarlo en unos segundos.
         sendSocket = try {
             DatagramSocket().apply {
                 soTimeout = SEND_TIMEOUT_MS
@@ -242,19 +309,15 @@ class RobotNetworkClient(
             }
         } catch (e: SocketException) {
             fail(describe("No se pudo crear el socket UDP de envío", e))
-            running = false
             return@withContext false
         } catch (e: IOException) {
             fail(describe("No se pudo crear el socket UDP de envío", e))
-            running = false
             return@withContext false
         } catch (e: SecurityException) {
             fail(describe("Sin permiso para abrir el socket UDP", e))
-            running = false
             return@withContext false
         } catch (e: RuntimeException) {
             fail(describe("Fallo inesperado creando el socket UDP", e))
-            running = false
             return@withContext false
         }
 
@@ -292,6 +355,17 @@ class RobotNetworkClient(
         heartbeatJob = scope.launch(ioDispatcher.io) {
             while (running && isActive) {
                 send(Lite3Codec.simpleCommand(Lite3Protocol.CMD_HEARTBEAT))
+
+                // Si el enlace estaba vivo y la telemetría dejó de llegar, se
+                // considera caído: el indicador vuelve a DISCONNECTED y el
+                // reintento automático intenta recuperar el enlace.
+                val lastTelemetry = _state.value.lastTelemetryAtMs
+                val timedOut = lastTelemetry > 0L &&
+                    System.currentTimeMillis() - lastTelemetry > Lite3Protocol.TELEMETRY_TIMEOUT_MS
+                if (timedOut && _state.value.connected) {
+                    failAndReconnect("Telemetría perdida: reintentando conexión…")
+                }
+
                 delay(Lite3Protocol.HEARTBEAT_INTERVAL_MS)
             }
         }
@@ -358,6 +432,17 @@ class RobotNetworkClient(
         }
     }
 
+    /**
+     * Marca el enlace como caído y programa un reintento automático.
+     *
+     * Es el camino de recuperación cuando la telemetría deja de llegar: la app
+     * sigue abierta, el HUD pasa a DISCONNECTED y el enlace se reabre solo.
+     */
+    private fun failAndReconnect(message: String) {
+        _state.value = _state.value.copy(connected = false, lastError = message)
+        ensureReconnectLoop(fixedConnection)
+    }
+
     private fun fail(message: String) {
         _state.value = _state.value.copy(connected = false, lastError = message)
     }
@@ -369,5 +454,8 @@ class RobotNetworkClient(
         val PORT_RANGE = 1..65535
         const val SEND_TIMEOUT_MS = 100
         const val RECEIVE_TIMEOUT_MS = 200
+
+        /** Espera entre reintentos de conexión automática (rango pedido: 2–3 s). */
+        const val RECONNECT_DELAY_MS = 2_500L
     }
 }
